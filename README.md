@@ -13,3 +13,108 @@ in this repository are candidates for review and carry no hosting commitment.
 
 Browse [service research and prototype issues](https://github.com/scoifa/services/issues)
 and read the [contribution guide](CONTRIBUTING.md).
+
+## Try the static publishing prototype
+
+Use Linux or WSL with Python 3.10 or later. The pinned Lab shell uses the
+infrastructure checkout’s lockfile. From a clone of `services` beside the
+Lab checkout of `infra`, run `nix develop ../infra#lab` if you use Nix.
+The CLI and test suite use the Python standard library.
+
+From the `services` directory, create a private demo workspace. Use a Linux
+temporary directory on WSL and keep this shell open for the exercise.
+
+```sh
+demo=$(mktemp -d)
+lab() { python3 -B lab_publish.py --state "$demo/state" "$@"; }
+
+lab submit v1 samples/campus-tree-guide
+lab preview v1 --port 0
+```
+
+Open the printed loopback URL and check the Campus Tree Guide heading and
+styling. Stop the preview with Ctrl+C. Then approve the revision, publish
+it and check the same heading at the new loopback URL.
+
+```sh
+lab approve v1
+lab publish v1
+lab serve --port 0
+```
+
+Stop serving with Ctrl+C. Try rejecting a sample revision, then approve and
+publish a revised heading under a new revision name. A rejected name stays
+rejected. Both revisions below use the same test copy.
+
+```sh
+cp -r samples/campus-tree-guide "$demo/edit"
+sed -i 's/Campus Tree Guide/Tree Guide Field Notes/g' "$demo/edit/index.html"
+lab submit declined "$demo/edit"
+lab reject declined
+lab serve --port 0
+```
+
+The served heading is still **Campus Tree Guide**. Stop the server, publish
+the new revision, and check the heading is **Tree Guide Field Notes**.
+
+```sh
+lab submit v2 "$demo/edit"
+lab approve v2
+lab publish v2
+lab serve --port 0
+```
+
+Stop the server again. Switch back to the earlier release and export its
+original files to a new directory outside the publishing state.
+
+```sh
+lab rollback v1
+lab export v1 "$demo/export"
+diff -r samples/campus-tree-guide "$demo/export"
+lab serve --port 0
+```
+
+The heading returns to **Campus Tree Guide** and `diff` prints nothing.
+Stop the server, then remove the temporary workspace when you no longer
+need the exported files. `lab preview` also removes its temporary copy on
+normal shutdown, Ctrl+C, or SIGTERM. `--port 0` lets Linux choose a free port.
+
+```sh
+test -n "$demo" && rm -r -- "$demo"
+python3 -B -m unittest discover -s tests -v
+```
+
+The [pull request workflow](.github/workflows/check.yml) runs the same
+tests for intake, approval and rejection, loopback requests, failed state
+writes, rollback, export, and preview cleanup. The server
+reads the current approved revision per request, so it can also stay up
+through changes made from a second shell using the same `--state` directory.
+
+### Boundaries and decision
+
+This is a single-operator demo using synthetic files. A submission is a
+directory with a nonempty `index.html` at its root. It supports UTF-8 HTML,
+CSS and plain text, plus PNG, JPEG, GIF and WebP. The CLI rejects hidden or
+unsafe paths, links, special files, oversized trees and overwriting known
+revisions or exports. The publisher serves only loopback requests to its
+printed address and applies a browser sandbox that blocks submitted scripts
+and forms. Keep the trusted operator’s state private. Preview and publication
+do not implement accounts, authorization, or network isolation from other
+processes on your computer. Keep sample content and external links under your
+control. If you reject a revision while its preview is running, the server
+stops serving the files on new requests. Stop the listener before leaving
+the exercise. Abrupt termination can leave temporary data in the demo
+workspace. Use a disposable workspace and keep anything valuable elsewhere.
+
+The [self-service Pages guide](https://scoifa.github.io/website/publish/)
+lets an editor make and recover a change in the repository they already own.
+In this local exercise a submission adds an approval and a publication step
+for the operator. It let us preview a change and reject it while the local
+release pointer continued to serve the original site. It also recovered and
+exported the known-good source. Those checks support a review experiment when
+a group specifically needs a separate publisher. They do not establish
+demand or justify replacing the self-service guide. A shared or public
+service, or accepting submissions from students, would require approval and
+a separate security review. The isolated NixOS VM in `infra` provides a
+different boundary for infrastructure exercises, with a guest filesystem and
+no network card.
