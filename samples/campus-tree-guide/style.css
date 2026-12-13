@@ -1,0 +1,12 @@
+body {
+  color: #1e3127;
+  background: #f4f5ec;
+  font: 1rem/1.65 system-ui, sans-serif;
+  margin: 0 auto;
+  max-width: 42rem;
+  padding: 2rem clamp(1rem, 5vw, 3rem);
+}
+
+h1 {
+  line-height: 1.1;
+}
