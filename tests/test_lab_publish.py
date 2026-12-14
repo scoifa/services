@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -104,6 +105,10 @@ class PublishingTest(unittest.TestCase):
         self.assertEqual((exported / "index.html").read_bytes(), original)
         self.cli("export", "v2", exported, success=False)
         self.assertEqual((exported / "index.html").read_bytes(), original)
+        empty = self.work / "empty"
+        empty.mkdir()
+        self.cli("export", "v1", empty, success=False)
+        self.assertEqual(list(empty.iterdir()), [])
         self.cli("export", "v1", self.state / "v1" / "exported", success=False)
         self.assertFalse((self.state / "v1" / "exported").exists())
 
@@ -134,6 +139,8 @@ class PublishingTest(unittest.TestCase):
         self.cli("submit", "v1", self.source)
         self.cli("approve", "v1")
         self.cli("publish", "v1")
+        saved = (self.state / "state.json").read_bytes()
+        snapshots = set(self.state.glob(".snapshot-*"))
         self.cli("submit", "../escape", self.source, success=False)
         self.cli("submit", "v1", self.source, success=False)
         self.index.unlink()
@@ -148,8 +155,8 @@ class PublishingTest(unittest.TestCase):
         self.index.write_bytes(b"x" * (lab.FILE_LIMIT + 1))
         self.assertIn("1 MiB", self.cli("submit", "big", self.source, success=False).stderr)
         self.assertEqual(self.current(), "v1")
-        self.assertEqual(list(self.state.glob(".submit-*")), [])
-        self.assertEqual(json.loads((self.state / "state.json").read_text())["revisions"], {"v1": "published"})
+        self.assertEqual(set(self.state.glob(".snapshot-*")), snapshots)
+        self.assertEqual((self.state / "state.json").read_bytes(), saved)
 
     def test_refuses_unsafe_entries_and_existing_directories(self):
         away = self.work / "away.html"
@@ -192,13 +199,117 @@ class PublishingTest(unittest.TestCase):
         self.cli("submit", "v1", self.source)
         self.cli("approve", "v1")
         self.cli("publish", "v1")
+        snapshots = set(self.state.glob(".snapshot-*"))
         with patch.object(Path, "replace", side_effect=OSError("mock catalog write failure")):
             with self.assertRaisesRegex(OSError, "mock catalog write failure"):
                 lab.submit(self.state, "v2", self.source)
         self.assertEqual(self.current(), "v1")
-        self.assertFalse((self.state / "v2").exists())
+        self.assertEqual(set(self.state.glob(".snapshot-*")), snapshots)
         self.assertEqual(list(self.state.glob(".catalog-*")), [])
         self.cli("submit", "v2", self.source)
+
+    def test_interrupted_submission_can_retry_without_replacing_release(self):
+        self.cli("submit", "v1", self.source)
+        self.cli("approve", "v1")
+        self.cli("publish", "v1")
+        script = """
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+import lab_publish as lab
+
+with patch.object(Path, 'replace', side_effect=lambda _: os._exit(75)):
+    lab.submit(Path(sys.argv[1]), 'v2', Path(sys.argv[2]))
+"""
+        interrupted = subprocess.run(
+            [sys.executable, "-B", "-c", script, self.state, self.source],
+            cwd=ROOT, timeout=10,
+        )
+        self.assertEqual(interrupted.returncode, 75)
+        self.assertEqual(self.current(), "v1")
+        self.cli("submit", "v2", self.source)
+
+    def test_interrupted_export_leaves_final_path_available(self):
+        self.cli("submit", "v1", self.source)
+        self.cli("approve", "v1")
+        target = self.work / "export"
+        script = """
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+import lab_publish as lab
+
+def stop_during_copy(source, destination):
+    (destination / 'index.html').write_bytes(b'partial export test data')
+    os._exit(75)
+
+with patch.object(lab, 'copy_site', side_effect=stop_during_copy):
+    lab.export(Path(sys.argv[1]), 'v1', Path(sys.argv[2]))
+"""
+        interrupted = subprocess.run(
+            [sys.executable, "-B", "-c", script, self.state, target],
+            cwd=ROOT, timeout=10,
+        )
+        self.assertEqual(interrupted.returncode, 75)
+        self.assertFalse(target.exists())
+        self.cli("export", "v1", target)
+        self.assertEqual((target / "index.html").read_bytes(), self.index.read_bytes())
+
+    def test_refuses_changed_approved_asset(self):
+        self.cli("submit", "v1", SAMPLE)
+        self.cli("approve", "v1")
+        catalog = json.loads((self.state / "state.json").read_text(encoding="utf-8"))
+        stored = catalog["revisions"]["v1"]
+        snapshot = self.state / (stored["snapshot"] if isinstance(stored, dict) else "v1")
+        style = snapshot / "style.css"
+        original = style.read_bytes()
+        style.write_text("body { color: red; }", encoding="utf-8")
+        self.cli("export", "v1", self.work / "changed", success=False)
+        self.cli("publish", "v1", success=False)
+        self.assertIsNone(self.current())
+        style.write_bytes(original)
+        self.cli("publish", "v1")
+        with self.server("serve") as port:
+            self.assertEqual(self.request(port, "/style.css")[2], original)
+            style.write_text("body { color: red; }", encoding="utf-8")
+            self.assertEqual(self.request(port, "/style.css")[0], 404)
+        with self.assertRaises(OSError):
+            self.request(port)
+
+    def test_legacy_catalog_can_serve_export_and_rollback(self):
+        self.state.mkdir(mode=0o700)
+        shutil.copytree(SAMPLE, self.state / "v1")
+        legacy = {"current": "v1", "revisions": {"v1": "published"}}
+        (self.state / "state.json").write_text(json.dumps(legacy), encoding="utf-8")
+        expected = (SAMPLE / "style.css").read_bytes()
+        self.cli("export", "v1", self.work / "export")
+        self.assertEqual((self.work / "export" / "style.css").read_bytes(), expected)
+        with self.server("serve") as port:
+            self.assertEqual(self.request(port, "/style.css")[2], expected)
+            self.cli("submit", "v2", self.source)
+            self.cli("approve", "v2")
+            self.cli("publish", "v2")
+            self.assertEqual(self.request(port, "/style.css")[0], 404)
+            self.cli("rollback", "v1")
+            self.assertEqual(self.request(port, "/style.css")[2], expected)
+
+    def test_rejects_site_budget_overruns(self):
+        for number in range(8):
+            (self.source / f"asset-{number}.png").write_bytes(b"x" * lab.FILE_LIMIT)
+        self.assertIn("8 MiB", self.cli("submit", "total", self.source, success=False).stderr)
+        for asset in self.source.glob("*.png"):
+            asset.unlink()
+        for number in range(lab.ENTRY_LIMIT):
+            (self.source / f"empty-{number}.txt").touch()
+        self.assertIn("128", self.cli("submit", "count", self.source, success=False).stderr)
+        for asset in self.source.glob("*.txt"):
+            asset.unlink()
+        nested = self.source.joinpath(*(f"level-{index}" for index in range(lab.DEPTH_LIMIT + 1)))
+        nested.mkdir(parents=True)
+        self.assertIn("eight levels", self.cli("submit", "depth", self.source, success=False).stderr)
+        self.assertFalse((self.state / "state.json").exists())
 
 
 if __name__ == "__main__":

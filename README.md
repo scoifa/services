@@ -85,8 +85,8 @@ python3 -B -m unittest discover -s tests -v
 ```
 
 The [pull request workflow](.github/workflows/check.yml) runs the same
-tests for intake, approval and rejection, loopback requests, failed state
-writes, rollback, export, and preview cleanup. The server
+tests for intake, approval and rejection, loopback requests, interrupted
+submissions and exports, file integrity, rollback, and listener cleanup. The server
 reads the current approved revision per request, so it can also stay up
 through changes made from a second shell using the same `--state` directory.
 
@@ -102,9 +102,15 @@ and forms. Keep the trusted operator’s state private. Preview and publication
 do not implement accounts, authorization, or network isolation from other
 processes on your computer. Keep sample content and external links under your
 control. If you reject a revision while its preview is running, the server
-stops serving the files on new requests. Stop the listener before leaving
-the exercise. Abrupt termination can leave temporary data in the demo
-workspace. Use a disposable workspace and keep anything valuable elsewhere.
+stops serving the files on new requests. New snapshots record file hashes at
+submission. Older revisions gain hashes on their next approval, publication,
+or rollback. The catalog and snapshots belong to the trusted operator.
+
+Stop the listener before leaving the exercise. If a process stops abruptly
+while copying a submission or export, retry the command. Temporary data can
+remain in the demo workspace. If an export stops during the final directory
+rename, retry using an unused destination. Use a disposable workspace and
+keep anything valuable elsewhere.
 
 The [self-service Pages guide](https://scoifa.github.io/website/publish/)
 lets an editor make and recover a change in the repository they already own.

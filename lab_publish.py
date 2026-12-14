@@ -1,8 +1,9 @@
 """Review and publish a synthetic static site on the local workstation."""
 
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 import fcntl
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -23,6 +24,9 @@ ENTRY_LIMIT = 128
 DEPTH_LIMIT = 8
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 REVISION = re.compile(r"[a-z0-9][a-z0-9-]{0,39}\Z")
+SNAPSHOT = re.compile(r"\.snapshot-[a-z0-9_]{1,32}\Z")
+DIGEST = re.compile(r"[a-f0-9]{64}\Z")
+STATUSES = ("pending", "approved", "rejected", "published")
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -70,10 +74,11 @@ def read_file(directory, name):
     return content
 
 
-def copy_site(source, destination):
+def copy_site(source, destination=None):
     entries = total = 0
+    files = {}
 
-    def copy_tree(directory, target, depth):
+    def copy_tree(directory, relative, depth):
         nonlocal entries, total
         if depth > DEPTH_LIMIT:
             raise LabError("Site directories are nested more than eight levels deep.")
@@ -85,16 +90,17 @@ def copy_site(source, destination):
                 name = entry.name
                 if not NAME.fullmatch(name) or name.endswith("."):
                     raise LabError(f"Unsupported file or directory name {name!r}.")
-                output = target / name
+                path = relative / name
                 if entry.is_dir(follow_symlinks=False):
                     child = os.open(name, DIRECTORY_FLAGS, dir_fd=directory)
                     try:
-                        output.mkdir(mode=0o700)
-                        copy_tree(child, output, depth + 1)
+                        if destination is not None:
+                            (destination / path).mkdir(mode=0o700)
+                        copy_tree(child, path, depth + 1)
                     finally:
                         os.close(child)
                     continue
-                suffix = output.suffix.lower()
+                suffix = path.suffix.lower()
                 if suffix not in TYPES:
                     raise LabError(f"Unsupported static file type at {name!r}.")
                 content = read_file(directory, name)
@@ -106,19 +112,54 @@ def copy_site(source, destination):
                 total += len(content)
                 if total > SITE_LIMIT:
                     raise LabError("Site exceeds 8 MiB in total.")
-                output.write_bytes(content)
+                if path == Path("index.html") and not content:
+                    raise LabError("A site needs a nonempty index.html at its root.")
+                files[path.as_posix()] = sha256(content).hexdigest()
+                if destination is not None:
+                    (destination / path).write_bytes(content)
 
     try:
         directory = os.open(source, DIRECTORY_FLAGS)
     except (NotADirectoryError, FileNotFoundError) as error:
         raise LabError(f"Expected a real site directory at {source}.") from error
     try:
-        copy_tree(directory, destination, 0)
+        copy_tree(directory, Path(), 0)
     finally:
         os.close(directory)
-    index = destination / "index.html"
-    if not index.is_file() or not index.stat().st_size:
+    if "index.html" not in files:
         raise LabError("A site needs a nonempty index.html at its root.")
+    return files
+
+
+def revision_status(entry):
+    return entry["status"] if isinstance(entry, dict) else entry
+
+
+def valid_revision(entry):
+    if isinstance(entry, str):
+        return entry in STATUSES
+    if not isinstance(entry, dict) or set(entry) != {"status", "snapshot", "files"}:
+        return False
+    snapshot, files = entry["snapshot"], entry["files"]
+    return (
+        entry["status"] in STATUSES
+        and (snapshot is None or isinstance(snapshot, str) and SNAPSHOT.fullmatch(snapshot))
+        and isinstance(files, dict)
+        and "index.html" in files
+        and len(files) <= ENTRY_LIMIT
+        and all(isinstance(value, str) and DIGEST.fullmatch(value) for value in files.values())
+    )
+
+
+def revision_site(root, revision, entry):
+    if isinstance(entry, str):
+        return root / revision, None
+    return root / (entry["snapshot"] or revision), entry["files"]
+
+
+def verify_site(expected, actual):
+    if expected is not None and expected != actual:
+        raise LabError("Stored revision files have changed. Submit a new revision.")
 
 
 @contextmanager
@@ -143,10 +184,12 @@ def catalog(root):
         if (
             not isinstance(revisions, dict)
             or any(
-                not REVISION.fullmatch(name) or status not in ("pending", "approved", "rejected", "published")
-                for name, status in revisions.items()
+                not REVISION.fullmatch(name) or not valid_revision(entry)
+                for name, entry in revisions.items()
             )
-            or (current is not None and (not isinstance(current, str) or revisions.get(current) != "published"))
+            or (current is not None and (
+                not isinstance(current, str) or revision_status(revisions.get(current)) != "published"
+            ))
         ):
             raise LabError("State catalog has invalid revision information.")
         yield data
@@ -173,17 +216,19 @@ def submit(root, revision, source):
         destination = root / revision
         if destination.exists() or destination.is_symlink():
             raise LabError(f"State path for {revision!r} already exists. Pick a new name.")
-        with tempfile.TemporaryDirectory(dir=root, prefix=".submit-") as scratch:
-            site = Path(scratch) / "site"
-            site.mkdir(mode=0o700)
-            copy_site(source, site)
-            site.rename(destination)
-            data["revisions"][revision] = "pending"
-            try:
-                save_catalog(root, data)
-            except OSError:
-                shutil.rmtree(destination)
-                raise
+        # The catalog names a snapshot only after its files are complete.
+        site = Path(tempfile.mkdtemp(dir=root, prefix=".snapshot-"))
+        try:
+            files = copy_site(source, site)
+        except BaseException:
+            shutil.rmtree(site)
+            raise
+        data["revisions"][revision] = {"status": "pending", "snapshot": site.name, "files": files}
+        try:
+            save_catalog(root, data)
+        except OSError:
+            shutil.rmtree(site)
+            raise
 
 
 def set_release(root, revision, command):
@@ -194,12 +239,22 @@ def set_release(root, revision, command):
         "rollback": ("published", "published"),
     }[command]
     with catalog(root) as data:
-        if data["revisions"].get(revision) != needed:
+        entry = data["revisions"].get(revision)
+        if revision_status(entry) != needed:
             raise LabError(f"{command.capitalize()} requires a {needed} revision. Check {revision!r}.")
+        if command != "reject":
+            site, expected = revision_site(root, revision, entry)
+            files = copy_site(site)
+            verify_site(expected, files)
+            if isinstance(entry, str):
+                entry = {"snapshot": None, "files": files}
+        if isinstance(entry, dict):
+            entry["status"] = updated
+        else:
+            entry = updated
         if command in ("publish", "rollback"):
-            site_file(root / revision, ["index.html"])
             data["current"] = revision
-        data["revisions"][revision] = updated
+        data["revisions"][revision] = entry
         save_catalog(root, data)
 
 
@@ -207,14 +262,22 @@ def export(root, revision, destination):
     if destination.resolve().is_relative_to(root.resolve()):
         raise LabError("Export to a new directory outside the publishing state.")
     with catalog(root) as data:
-        if data["revisions"].get(revision) not in ("approved", "published"):
+        entry = data["revisions"].get(revision)
+        if revision_status(entry) not in ("approved", "published"):
             raise LabError(f"Export requires an approved or published revision. Check {revision!r}.")
-        destination.mkdir(mode=0o700)
-        try:
-            copy_site(root / revision, destination)
-        except BaseException:
-            shutil.rmtree(destination)
-            raise
+        site, expected = revision_site(root, revision, entry)
+        with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".export-") as scratch:
+            complete = Path(scratch) / "site"
+            complete.mkdir(mode=0o700)
+            verify_site(expected, copy_site(site, complete))
+            destination.mkdir(mode=0o700)
+            try:
+                complete.rename(destination)
+            except BaseException:
+                # After the rename, the destination is nonempty and must stay intact.
+                with suppress(OSError):
+                    destination.rmdir()
+                raise
 
 
 def site_file(root, parts):
@@ -249,7 +312,10 @@ class StaticHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         try:
-            content = site_file(self.server.site(), parts)
+            site, files = self.server.site()
+            content = site_file(site, parts)
+            if files is not None and files.get("/".join(parts)) != sha256(content).hexdigest():
+                raise LabError("Stored file no longer matches the revision.")
         except (LabError, OSError):
             self.send_error(404)
             return
@@ -292,17 +358,20 @@ def run_server(site, port):
 def preview(root, revision, port):
     def require_previewable():
         with catalog(root) as data:
-            if data["revisions"].get(revision) not in ("pending", "approved", "published"):
+            entry = data["revisions"].get(revision)
+            if revision_status(entry) not in ("pending", "approved", "published"):
                 raise LabError(f"No preview is available for {revision!r}.")
+            return entry
 
-    require_previewable()
+    original, expected = revision_site(root, revision, require_previewable())
     with tempfile.TemporaryDirectory(dir=root, prefix=".preview-") as scratch:
         site = Path(scratch)
-        copy_site(root / revision, site)
+        files = copy_site(original, site)
+        verify_site(expected, files)
 
         def preview_site():
             require_previewable()
-            return site
+            return site, files
 
         run_server(preview_site, port)
 
@@ -312,7 +381,8 @@ def serve(root, port):
         with catalog(root) as data:
             if data["current"] is None:
                 raise LabError("Publish an approved revision before serving.")
-            return root / data["current"]
+            current = data["current"]
+            return revision_site(root, current, data["revisions"][current])
 
     current_site()
     run_server(current_site, port)
