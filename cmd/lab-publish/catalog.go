@@ -12,10 +12,12 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"github.com/scoifa/services/internal/bundle"
+	static "github.com/scoifa/services/internal/site"
 )
 
 var (
-	revisionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 	snapshotPattern = regexp.MustCompile(`^\.snapshot-[a-z0-9_]{1,32}$`)
 	digestPattern   = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
@@ -48,7 +50,7 @@ func (r *revision) UnmarshalJSON(data []byte) error {
 	if r.Snapshot != nil && !snapshotPattern.MatchString(*r.Snapshot) {
 		return errors.New("invalid snapshot name")
 	}
-	if _, ok := r.Files["index.html"]; !ok || len(r.Files) > entryLimit {
+	if _, ok := r.Files["index.html"]; !ok || len(r.Files) > static.EntryLimit {
 		return errors.New("invalid snapshot manifest")
 	}
 	for _, hash := range r.Files {
@@ -85,14 +87,14 @@ type publisher struct {
 
 func newPublisher(root string) publisher {
 	// Linux rename can replace the empty directory reserved for an export.
-	return publisher{root: root, rename: syscall.Rename, copy: copySite}
+	return publisher{root: root, rename: syscall.Rename, copy: static.Copy}
 }
 
 func (p publisher) locked(action func(*catalog) error) error {
 	if err := os.Mkdir(p.root, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
-	directory, err := openDirectory(p.root)
+	directory, err := static.OpenDirectory(p.root)
 	if err != nil {
 		return fmt.Errorf("use an owner-only state directory on the Linux filesystem: %w", err)
 	}
@@ -104,7 +106,7 @@ func (p publisher) locked(action func(*catalog) error) error {
 	if stateInfo.Uid != uint32(os.Getuid()) || stateInfo.Mode&0o077 != 0 {
 		return errors.New("use an owner-only state directory on the Linux filesystem")
 	}
-	lock, err := openAt(directory, ".lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	lock, err := static.OpenAt(directory, ".lock", syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return err
 	}
@@ -142,7 +144,7 @@ func checkCatalogFile(file *os.File) error {
 }
 
 func loadCatalog(directory *os.File) (*catalog, error) {
-	file, err := openAt(directory, "state.json", syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := static.OpenAt(directory, "state.json", syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return &catalog{Revisions: make(map[string]revision)}, nil
 	}
@@ -162,7 +164,7 @@ func loadCatalog(directory *os.File) (*catalog, error) {
 		return nil, errors.New("state catalog is unreadable or has an unsupported format")
 	}
 	for name, entry := range data.Revisions {
-		if !revisionPattern.MatchString(name) || !hasStatus(entry, "pending", "approved", "rejected", "published") {
+		if !bundle.ValidRevision(name) || !hasStatus(entry, "pending", "approved", "rejected", "published") {
 			return nil, errors.New("state catalog has invalid revision information")
 		}
 	}
@@ -225,7 +227,7 @@ func (p publisher) submit(name, source string) error {
 		if err != nil {
 			return err
 		}
-		files, err := copySite(source, site)
+		files, err := static.Copy(source, site)
 		if err == nil {
 			snapshot := filepath.Base(site)
 			data.Revisions[name] = revision{Status: "pending", Snapshot: &snapshot, Files: files}
@@ -256,7 +258,7 @@ func (p publisher) release(name, command string) error {
 			return fmt.Errorf("%s requires a %s revision. Check %q", command, change.from, name)
 		}
 		if command != "reject" {
-			files, err := copySite(p.site(name, entry), "")
+			files, err := static.Copy(p.site(name, entry), "")
 			if err != nil {
 				return err
 			}
@@ -275,10 +277,23 @@ func (p publisher) release(name, command string) error {
 }
 
 func (p publisher) export(name, destination string) error {
-	return p.locked(func(data *catalog) error {
+	_, err := p.writeArtifact(name, destination, false)
+	return err
+}
+
+func (p publisher) writeArtifact(name, destination string, seal bool) (string, error) {
+	action := "export"
+	if seal {
+		action = "bundle"
+	}
+	var sha string
+	err := p.locked(func(data *catalog) error {
 		entry := data.Revisions[name]
 		if !hasStatus(entry, "approved", "published") {
-			return fmt.Errorf("export requires an approved or published revision. Check %q", name)
+			return fmt.Errorf("%s requires an approved or published revision. Check %q", action, name)
+		}
+		if seal && entry.Files == nil {
+			return errors.New("bundle requires recorded approval hashes. Submit and approve a new revision")
 		}
 		root, err := filepath.EvalSymlinks(p.root)
 		if err != nil {
@@ -291,19 +306,32 @@ func (p publisher) export(name, destination string) error {
 		destination = filepath.Join(parent, filepath.Base(destination))
 		relative, err := filepath.Rel(root, destination)
 		if err != nil || (relative != ".." && !strings.HasPrefix(relative, "../")) {
-			return errors.New("export to a new directory outside the publishing state")
+			return fmt.Errorf("%s to a new directory outside the publishing state", action)
 		}
-		scratch, err := os.MkdirTemp(parent, ".export-")
+		scratch, err := os.MkdirTemp(parent, "."+action+"-")
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(scratch)
-		files, err := p.copy(p.site(name, entry), scratch)
+		target := scratch
+		if seal {
+			target = filepath.Join(scratch, "site")
+			if err := os.Mkdir(target, 0o700); err != nil {
+				return err
+			}
+		}
+		files, err := p.copy(p.site(name, entry), target)
 		if err != nil {
 			return err
 		}
 		if err := verifySite(entry.Files, files); err != nil {
 			return err
+		}
+		if seal {
+			sha, err = bundle.Seal(scratch, name, files)
+			if err != nil {
+				return err
+			}
 		}
 		// Reserve an unused name before replacing the empty directory with the
 		// complete export. Concurrent publishers cannot claim the same name.
@@ -316,4 +344,5 @@ func (p publisher) export(name, destination string) error {
 		}
 		return nil
 	})
+	return sha, err
 }

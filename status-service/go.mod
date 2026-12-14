@@ -1,4 +1,4 @@
-module github.com/scoifa/infra/status-service
+module github.com/scoifa/services/status-service
 
 go 1.26.0
 

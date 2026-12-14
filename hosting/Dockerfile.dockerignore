@@ -1,0 +1,10 @@
+**
+!go.mod
+!cmd/
+!cmd/project-site/
+!cmd/project-site/*.go
+!internal/
+!internal/bundle/
+!internal/bundle/*.go
+!internal/site/
+!internal/site/*.go

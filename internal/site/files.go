@@ -1,4 +1,4 @@
-package main
+package site
 
 import (
 	"crypto/sha256"
@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	fileLimit      = 1024 * 1024
-	siteLimit      = 8 * fileLimit
-	entryLimit     = 128
-	depthLimit     = 8
+	FileLimit      = 1024 * 1024
+	siteLimit      = 8 * FileLimit
+	EntryLimit     = 128
+	DepthLimit     = 8
 	directoryFlags = syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 )
 
@@ -33,7 +33,7 @@ func validName(name string) bool {
 	return namePattern.MatchString(name) && !strings.HasSuffix(name, ".")
 }
 
-func openAt(directory *os.File, name string, flags int, mode uint32) (*os.File, error) {
+func OpenAt(directory *os.File, name string, flags int, mode uint32) (*os.File, error) {
 	fd, err := syscall.Openat(int(directory.Fd()), name, flags|syscall.O_CLOEXEC, mode)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
@@ -41,7 +41,7 @@ func openAt(directory *os.File, name string, flags int, mode uint32) (*os.File, 
 	return os.NewFile(uintptr(fd), name), nil
 }
 
-func openDirectory(name string) (*os.File, error) {
+func OpenDirectory(name string) (*os.File, error) {
 	fd, err := syscall.Open(filepath.Clean(name), directoryFlags, 0)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
@@ -59,7 +59,7 @@ func readSiteFile(directory *os.File, name string) ([]byte, error) {
 		return nil, fmt.Errorf("expected a regular file with one link at %q", name)
 	}
 	// Nonblocking open avoids waiting on a FIFO if the original entry changes.
-	file, err := openAt(directory, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := OpenAt(directory, name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -71,20 +71,20 @@ func readSiteFile(directory *os.File, name string) ([]byte, error) {
 	if info.Mode&syscall.S_IFMT != syscall.S_IFREG || info.Nlink != 1 || info.Dev != original.Dev || info.Ino != original.Ino {
 		return nil, fmt.Errorf("file changed while opening %q", name)
 	}
-	if info.Size > fileLimit {
+	if info.Size > FileLimit {
 		return nil, fmt.Errorf("file exceeds 1 MiB at %q", name)
 	}
-	content, err := io.ReadAll(io.LimitReader(file, fileLimit+1))
-	if len(content) > fileLimit {
+	content, err := io.ReadAll(io.LimitReader(file, FileLimit+1))
+	if len(content) > FileLimit {
 		return nil, fmt.Errorf("file exceeds 1 MiB at %q", name)
 	}
 	return content, err
 }
 
-func digest(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
+func Digest(content []byte) string { return fmt.Sprintf("%x", sha256.Sum256(content)) }
 
-func copySite(source, destination string) (map[string]string, error) {
-	directory, err := openDirectory(source)
+func Copy(source, destination string) (map[string]string, error) {
+	directory, err := OpenDirectory(source)
 	if err != nil {
 		return nil, fmt.Errorf("expected a real site directory: %w", err)
 	}
@@ -93,15 +93,15 @@ func copySite(source, destination string) (map[string]string, error) {
 	entries, total := 0, 0
 	var walk func(*os.File, string, int) error
 	walk = func(dir *os.File, relative string, depth int) error {
-		if depth > depthLimit {
+		if depth > DepthLimit {
 			return errors.New("site directories are nested more than eight levels deep")
 		}
-		listing, err := dir.ReadDir(entryLimit - entries + 1)
+		listing, err := dir.ReadDir(EntryLimit - entries + 1)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
 		entries += len(listing)
-		if entries > entryLimit {
+		if entries > EntryLimit {
 			return errors.New("site exceeds 128 files and directories")
 		}
 		for _, entry := range listing {
@@ -112,7 +112,7 @@ func copySite(source, destination string) (map[string]string, error) {
 			rel := path.Join(relative, name)
 			target := filepath.Join(destination, rel)
 			if entry.IsDir() {
-				child, err := openAt(dir, name, directoryFlags, 0)
+				child, err := OpenAt(dir, name, directoryFlags, 0)
 				if err != nil {
 					return err
 				}
@@ -150,7 +150,7 @@ func copySite(source, destination string) (map[string]string, error) {
 			if rel == "index.html" && len(content) == 0 {
 				return errors.New("a site needs a nonempty index.html at its root")
 			}
-			files[rel] = digest(content)
+			files[rel] = Digest(content)
 			if destination != "" {
 				if err := os.WriteFile(target, content, 0o600); err != nil {
 					return err
@@ -168,13 +168,19 @@ func copySite(source, destination string) (map[string]string, error) {
 	return files, nil
 }
 
-func siteFile(root string, parts []string) ([]byte, error) {
-	directory, err := openDirectory(root)
+func Read(root, relative string) ([]byte, error) {
+	parts := strings.Split(relative, "/")
+	for _, name := range parts {
+		if !validName(name) {
+			return nil, fmt.Errorf("unsupported file or directory name %q", name)
+		}
+	}
+	directory, err := OpenDirectory(root)
 	if err != nil {
 		return nil, err
 	}
 	for _, name := range parts[:len(parts)-1] {
-		child, err := openAt(directory, name, directoryFlags, 0)
+		child, err := OpenAt(directory, name, directoryFlags, 0)
 		directory.Close()
 		if err != nil {
 			return nil, err
