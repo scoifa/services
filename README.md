@@ -16,17 +16,17 @@ and read the [contribution guide](CONTRIBUTING.md).
 
 ## Try the static publishing prototype
 
-Use Linux or WSL with Python 3.10 or later. The pinned Lab shell uses the
-infrastructure checkout’s lockfile. From a clone of `services` beside the
-Lab checkout of `infra`, run `nix develop ../infra#lab` if you use Nix.
-The CLI and test suite use the Python standard library.
+Use Linux or WSL with the Go release in [go.mod](go.mod). From a clone of
+`services` beside the `infra` checkout, use `nix develop ../infra#node-kit`
+to enter the pinned Go shell. The CLI uses the Go standard library.
 
 From the `services` directory, create a private demo workspace. Use a Linux
 temporary directory on WSL and keep this shell open for the exercise.
 
 ```sh
 demo=$(mktemp -d)
-lab() { python3 -B lab_publish.py --state "$demo/state" "$@"; }
+go build -o "$demo/lab-publish" ./cmd/lab-publish
+lab() { "$demo/lab-publish" --state "$demo/state" "$@"; }
 
 lab submit v1 samples/campus-tree-guide
 lab preview v1 --port 0
@@ -81,7 +81,8 @@ normal shutdown, Ctrl+C, or SIGTERM. `--port 0` lets Linux choose a free port.
 
 ```sh
 test -n "$demo" && rm -r -- "$demo"
-python3 -B -m unittest discover -s tests -v
+go vet ./...
+go test -race ./...
 ```
 
 The [pull request workflow](.github/workflows/check.yml) runs the same
@@ -89,6 +90,8 @@ tests for intake, approval and rejection, loopback requests, interrupted
 submissions and exports, file integrity, rollback, and listener cleanup. The server
 reads the current approved revision per request, so it can also stay up
 through changes made from a second shell using the same `--state` directory.
+To use an existing workspace created by the Python CLI, pass its directory
+with `--state`. The Go CLI reads the existing catalog and snapshots directly.
 
 ### Boundaries and decision
 
