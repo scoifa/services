@@ -8,11 +8,12 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	static "github.com/scoifa/services/internal/site"
 )
 
 const loopback = "127.0.0.1"
@@ -43,7 +44,7 @@ func (p publisher) preview(ctx context.Context, out io.Writer, name string, port
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	files, err := copySite(p.site(name, entry), scratch)
+	files, err := static.Copy(p.site(name, entry), scratch)
 	if err != nil {
 		return err
 	}
@@ -111,8 +112,6 @@ func runServer(ctx context.Context, out io.Writer, port int, pick func() (select
 
 func siteHandler(address string, pick func() (selection, error)) http.Handler {
 	origin := "http://" + address
-	csp := "sandbox; default-src 'none'; style-src " + origin + " 'unsafe-inline'; img-src " + origin +
-		"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	var requests sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -123,22 +122,10 @@ func siteHandler(address string, pick func() (selection, error)) http.Handler {
 			http.Error(w, "use the printed loopback address", http.StatusBadRequest)
 			return
 		}
-		name := strings.TrimPrefix(r.URL.Path, "/")
-		if name == "" || strings.HasSuffix(name, "/") {
-			name += "index.html"
-		}
-		parts := strings.Split(name, "/")
-		suffix := strings.ToLower(path.Ext(name))
-		media, supported := mediaTypes[suffix]
-		if !supported || len(parts) > depthLimit+1 {
+		name, media := static.RequestFile(r.URL.Path)
+		if media == "" {
 			http.NotFound(w, r)
 			return
-		}
-		for _, part := range parts {
-			if !validName(part) {
-				http.NotFound(w, r)
-				return
-			}
 		}
 		requests.Lock()
 		defer requests.Unlock()
@@ -147,24 +134,11 @@ func siteHandler(address string, pick func() (selection, error)) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		content, err := siteFile(site.directory, parts)
-		if err != nil || (site.files != nil && site.files[name] != digest(content)) {
+		content, err := static.Read(site.directory, name)
+		if err != nil || (site.files != nil && site.files[name] != static.Digest(content)) {
 			http.NotFound(w, r)
 			return
 		}
-		headers := w.Header()
-		headers.Set("Content-Type", media)
-		headers.Set("Content-Length", strconv.Itoa(len(content)))
-		headers.Set("Content-Security-Policy", csp)
-		headers.Set("X-Content-Type-Options", "nosniff")
-		headers.Set("Referrer-Policy", "no-referrer")
-		headers.Set("Cache-Control", "no-store")
-		if suffix == ".html" {
-			headers.Set("Cross-Origin-Resource-Policy", "same-origin")
-		}
-		w.WriteHeader(http.StatusOK)
-		if r.Method == http.MethodGet {
-			w.Write(content)
-		}
+		static.WriteFile(w, r, media, origin, content)
 	})
 }

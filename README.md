@@ -3,7 +3,8 @@
 Experimental open-source computing services and applications for students.
 This repository is for [SCOIFA](https://github.com/scoifa) service proposals,
 local prototypes, reusable student utilities and feasibility experiments.
-Production infrastructure belongs in [scoifa/infra](https://github.com/scoifa/infra).
+NixOS hosts live in [scoifa/infra](https://github.com/scoifa/infra), and
+Kubernetes workloads live in [scoifa/cluster](https://github.com/scoifa/cluster).
 
 Start with a student task and the tools already available to solve it. Use a
 small written proposal or a local experiment to test what still needs work.
@@ -75,12 +76,10 @@ lab serve --port 0
 ```
 
 The heading returns to **Campus Tree Guide** and `diff` prints nothing.
-Stop the server, then remove the temporary workspace when you no longer
-need the exported files. `lab preview` also removes its temporary copy on
+Stop the server. `lab preview` also removes its temporary copy on
 normal shutdown, Ctrl+C, or SIGTERM. `--port 0` lets Linux choose a free port.
 
 ```sh
-test -n "$demo" && rm -r -- "$demo"
 go vet ./...
 go test -race ./...
 ```
@@ -92,6 +91,52 @@ reads the current approved revision per request, so it can also stay up
 through changes made from a second shell using the same `--state` directory.
 To use an existing workspace created by the Python CLI, pass its directory
 with `--state`. The Go CLI reads the existing catalog and snapshots directly.
+
+## Build an approved project image
+
+Use the synthetic site and a revision approved in the preceding
+exercise. Run these commands before removing the `demo` workspace. Docker
+Buildx builds the image for the local architecture unless you set `--platform`.
+
+```sh
+sha=$(lab bundle v1 "$demo/trees-v1")
+image="scoifa-site:sha-$sha"
+docker buildx build --load -f hosting/Dockerfile --build-context bundle="$demo/trees-v1" \
+  --build-arg BUNDLE_SHA256="$sha" --tag "$image" .
+```
+
+The bundle contains the approved static files and a manifest of their hashes.
+The CLI prints the manifest SHA-256, which the image verifies during the
+build and before serving. The seal covers the project revision and complete
+set of file contents. Empty directories are omitted so the directory tree
+follows the approved file paths. Use the same hash for repeat builds of one
+revision and a new revision name when publishing a change. Legacy records
+without hashes need a new submission and approval before bundling.
+
+The project container serves port 8080 with `/healthz` and `/readyz`. Its
+static responses include `X-Scoifa-Revision` and `X-Scoifa-Bundle-Sha256`.
+The publisher prepares the verified build input. Deployment and rollback
+are operator actions documented in [scoifa/cluster](https://github.com/scoifa/cluster).
+After the exercise, remove the temporary workspace when you no longer need
+the exports or bundles.
+
+```sh
+test -n "$demo" && rm -r -- "$demo"
+```
+
+The [status service](status-service) supplies `/healthz`, `/readyz`, and
+`/status` and also listens on port 8080. Build its image with
+`docker build -t scoifa-status:dev status-service`. The cluster deployment
+supplies `-listen=:8080` for access on the private pod network.
+
+The status source and tests came from the original [infra status service
+commit](https://github.com/scoifa/infra/commit/7184f9aa1c15b77cdcf80d65ebd8c8668fb031cd)
+by Woeter, under the same [MIT license](LICENSE). The original infra
+rehearsal remains available during migration.
+
+Run `bash scripts/check-images.sh` on an AMD64 Linux Docker host to build
+both architectures and check native health, exact content, tamper rejection,
+and SIGTERM shutdown using loopback listeners.
 
 ### Boundaries and decision
 

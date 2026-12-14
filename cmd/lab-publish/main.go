@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/scoifa/services/internal/bundle"
 )
 
 const usage = `Usage: lab-publish --state DIRECTORY COMMAND
@@ -23,6 +25,7 @@ const usage = `Usage: lab-publish --state DIRECTORY COMMAND
   publish REVISION
   rollback REVISION
   export REVISION DESTINATION
+  bundle REVISION DESTINATION    prints the approved manifest SHA-256
   serve [--port PORT]             default 8080
 `
 
@@ -56,7 +59,7 @@ func run(args []string, out, diagnostics io.Writer) int {
 	switch command {
 	case "serve":
 		required = 0
-	case "submit", "export":
+	case "submit", "export", "bundle":
 		required = 2
 	case "preview", "approve", "reject", "publish", "rollback":
 		required = 1
@@ -85,7 +88,7 @@ func run(args []string, out, diagnostics io.Writer) int {
 	name := ""
 	if required > 0 {
 		name = args[0]
-		if !revisionPattern.MatchString(name) {
+		if !bundle.ValidRevision(name) {
 			fmt.Fprintln(diagnostics, "lab-publish: use a revision name of 1–40 lowercase letters, digits, or hyphens, starting with a letter or digit")
 			return 2
 		}
@@ -93,11 +96,20 @@ func run(args []string, out, diagnostics io.Writer) int {
 	switch command {
 	case "submit":
 		err = p.submit(name, args[1])
-	case "export":
+	case "export", "bundle":
 		var destination string
 		destination, err = filepath.Abs(args[1])
 		if err == nil {
-			err = p.export(name, destination)
+			if command == "bundle" {
+				var sha string
+				sha, err = p.writeArtifact(name, destination, true)
+				if err == nil {
+					fmt.Fprintln(out, sha)
+					return 0
+				}
+			} else {
+				err = p.export(name, destination)
+			}
 		}
 	case "preview", "serve":
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

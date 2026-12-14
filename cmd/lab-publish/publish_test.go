@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	static "github.com/scoifa/services/internal/site"
 )
 
 var sample = filepath.Join("..", "..", "samples", "campus-tree-guide")
@@ -332,7 +334,7 @@ func TestIntakeRejectsUnsafePathsAndBudgets(t *testing.T) {
 	if got := e.command(1, "submit", "invalid", e.source); !strings.Contains(got, "UTF-8") {
 		t.Fatal(got)
 	}
-	writeFixture(t, index, strings.Repeat("a", fileLimit+1))
+	writeFixture(t, index, strings.Repeat("a", static.FileLimit+1))
 	if got := e.command(1, "submit", "big", e.source); !strings.Contains(got, "1 MiB") {
 		t.Fatal(got)
 	}
@@ -375,7 +377,7 @@ func TestIntakeRejectsUnsafePathsAndBudgets(t *testing.T) {
 		count             int
 		content, expected string
 	}{
-		{8, strings.Repeat("x", fileLimit), "8 MiB"}, {entryLimit, "", "128"},
+		{8, strings.Repeat("x", static.FileLimit), "8 MiB"}, {static.EntryLimit, "", "128"},
 	} {
 		for i := range test.count {
 			writeFixture(t, filepath.Join(e.source, fmt.Sprintf("asset-%d.png", i)), test.content)
@@ -389,7 +391,7 @@ func TestIntakeRejectsUnsafePathsAndBudgets(t *testing.T) {
 			}
 		}
 	}
-	nested := filepath.Join(e.source, strings.Repeat("level/", depthLimit+1))
+	nested := filepath.Join(e.source, strings.Repeat("level/", static.DepthLimit+1))
 	if err := os.MkdirAll(nested, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +427,7 @@ func TestExistingCatalogsAndSnapshotIntegrity(t *testing.T) {
 	writeFixture(t, style, css)
 	writeFixture(t, filepath.Join(e.root, "state.json"), fmt.Sprintf(
 		`{"current": "legacy", "revisions": {"legacy": "published", "python": {"status": "approved", "snapshot": %q, "files": {"index.html": %q, "style.css": %q}}}}`,
-		snapshotName, digest([]byte(original)), digest([]byte(css)),
+		snapshotName, static.Digest([]byte(original)), static.Digest([]byte(css)),
 	))
 	address, _ := e.server(syscall.SIGTERM, "serve")
 	if _, body := request(t, address, "/", "GET", ""); !strings.Contains(body, "Legacy") {
