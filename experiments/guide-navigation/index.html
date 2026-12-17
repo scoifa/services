@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>SCOIFA guide finder experiment</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root { color-scheme: light; font: 100% / 1.6 system-ui, sans-serif; color: #18263d; background: #f2f5fa; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem; }
+    h1, h2 { font-family: ui-monospace, monospace; line-height: 1.15; }
+    h1 { font-size: clamp(1.85rem, 5vw, 3.5rem); }
+    h2 { font-size: 1rem; margin: 0 0 0.65rem; }
+    a { color: #153fa4; text-underline-offset: 0.2em; }
+    :focus-visible { outline: 0.17rem solid #153fa4; outline-offset: 0.2rem; }
+    label { display: block; font-weight: 700; }
+    input { width: min(100%, 28rem); margin-top: 0.35rem; padding: 0.5rem; font: inherit; }
+    section { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid #aabbd4; }
+    ul { margin: 0; padding-left: 1.3rem; }
+    li + li { margin-top: 0.35rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Find a SCOIFA guide</h1>
+    <p>Browse by topic or filter the guide links by a word in their titles.</p>
+    <div id="filter" hidden>
+      <label for="query">Filter guide links</label>
+      <input id="query" type="search" autocomplete="off" aria-describedby="guide-count">
+      <p id="guide-count" role="status"></p>
+    </div>
+    <section aria-labelledby="publishing">
+      <h2 id="publishing">Publishing</h2>
+      <ul>
+        <li><a href="https://scoifa.github.io/website/publish/#publish">Publish a project site on GitHub Pages</a></li>
+        <li><a href="https://scoifa.github.io/website/publish/#handover">Hand over or recover a project page</a></li>
+      </ul>
+    </section>
+    <section aria-labelledby="lab">
+      <h2 id="lab">Linux lab</h2>
+      <ul>
+        <li><a href="https://github.com/scoifa/infra/blob/main/docs/first-lab.md#start-the-site">Start a local web server</a></li>
+        <li><a href="https://github.com/scoifa/infra/blob/main/docs/operations.md#recover">Recover from an infrastructure configuration change</a></li>
+        <li><a href="https://github.com/scoifa/infra/blob/main/docs/backups.md#rehearse-without-a-device">Rehearse a backup restore</a></li>
+      </ul>
+    </section>
+  </main>
+  <script>
+    const query = document.getElementById("query");
+    const count = document.getElementById("guide-count");
+    const groups = [...document.querySelectorAll("main > section")];
+    document.getElementById("filter").hidden = false;
+    function filterLinks() {
+      const words = query.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      let total = 0;
+      for (const group of groups) {
+        let matches = 0;
+        for (const entry of group.querySelectorAll("li")) {
+          const title = entry.textContent.toLowerCase();
+          entry.hidden = !words.every(word => title.includes(word));
+          if (!entry.hidden) matches += 1;
+        }
+        group.hidden = matches === 0;
+        total += matches;
+      }
+      count.textContent = total ? `${total} guide links shown.` : "No matching guide links. Try a word from a guide title.";
+    }
+    query.addEventListener("input", filterLinks);
+    filterLinks();
+  </script>
+</body>
+</html>
