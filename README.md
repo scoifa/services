@@ -18,6 +18,8 @@ Use the [pilot readiness checklist](docs/pilot-readiness.md) when reviewing
 whether an experiment is ready for real users.
 See the [student tool comparison](docs/student-tool-alternatives.md) and
 [notebook options](docs/notebook-options.md) for self-service starting points.
+The [availability experiment](experiments/availability/README.md) compares a
+status notice with a service list using synthetic data on loopback.
 
 ## Try the static publishing prototype
 

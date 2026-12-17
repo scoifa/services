@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>SCOIFA availability prototype</title>
+  <link rel="icon" href="data:,">
+  <script src="availability.js" defer></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f2f5fa;
+      --ink: #18263d;
+      --accent: #153fa4;
+      --line: #aabbd4;
+      background: var(--paper);
+      color: var(--ink);
+      font: 100% / 1.6 system-ui, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(100% - 2.5rem, 58rem); margin: 0 auto; padding: 2.5rem 0; }
+    h1, h2, h3 { font-family: ui-monospace, monospace; line-height: 1.15; }
+    h1 { font-size: clamp(2rem, 5vw, 3.6rem); margin: 0 0 0.65rem; }
+    h2 { font-size: 1.25rem; margin: 0 0 0.7rem; }
+    h3 { font-size: 1.05rem; margin: 0 0 0.35rem; }
+    p { margin: 0; max-width: 63ch; }
+    :focus-visible { outline: 0.17rem solid var(--accent); outline-offset: 0.2rem; }
+    .notice { margin: 1.7rem 0; padding: 1rem; border-left: 0.25rem solid var(--accent); background: white; }
+    .notice time { font-weight: 700; }
+    label { display: block; font-weight: 700; }
+    select { margin: 0.35rem 0 0.8rem; padding: 0.45rem; max-width: 100%; font: inherit; color: inherit; }
+    ul { list-style: none; padding: 0; margin: 0.9rem 0 0; border-top: 1px solid var(--line); }
+    li { display: grid; gap: 0.3rem 1rem; border-bottom: 1px solid var(--line); padding: 0.85rem 0; }
+    .status-label { font-weight: 750; }
+    #result-summary { min-height: 1.6em; }
+    @media (min-width: 38rem) {
+      li { grid-template-columns: minmax(13rem, 1fr) minmax(0, 1.65fr); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Service availability</h1>
+    <p>Synthetic prototype. All services, checks and incident notices below are examples.</p>
+
+    <section class="notice" aria-labelledby="notice-heading">
+      <h2 id="notice-heading">Example incident notice</h2>
+      <p><time datetime="2026-01-15T09:50:00Z">09:50 UTC</time> · The operator reported the sample notebook demo unavailable, with a follow-up due at 10:20 UTC.</p>
+    </section>
+
+    <section aria-labelledby="checks-heading">
+      <h2 id="checks-heading">Example service checks</h2>
+      <p>Demo time <time datetime="2026-01-15T10:00:00Z">15 January 2026, 10:00 UTC</time>. Checks expire after 30 minutes.</p>
+      <label for="scenario">Sample scenario</label>
+      <select id="scenario" disabled>
+        <option value="mixed">Mixed results</option>
+        <option value="stale">Only old checks</option>
+        <option value="empty">No checks</option>
+      </select>
+      <p id="result-summary" role="status">Load the example checks with JavaScript.</p>
+      <ul id="checks" aria-label="Synthetic service results"></ul>
+    </section>
+  </main>
+</body>
+</html>
