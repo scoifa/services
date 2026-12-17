@@ -14,6 +14,8 @@ in this repository are candidates for review and carry no hosting commitment.
 
 Browse [service research and prototype issues](https://github.com/scoifa/services/issues)
 and read the [contribution guide](CONTRIBUTING.md).
+Use the [pilot readiness checklist](docs/pilot-readiness.md) when reviewing
+whether an experiment is ready for real users.
 
 ## Try the static publishing prototype
 
@@ -172,3 +174,7 @@ service, or accepting submissions from students, would require approval and
 a separate security review. The isolated NixOS VM in `infra` provides a
 different boundary for infrastructure exercises, with a guest filesystem and
 no network card.
+
+The [rehearsal record](docs/publishing-rehearsal.md) captures the tested
+workflow and the [export exercise](docs/portable-export.md) covers handing
+the source back to its owner.
