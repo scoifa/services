@@ -16,6 +16,8 @@ Browse [service research and prototype issues](https://github.com/scoifa/service
 and read the [contribution guide](CONTRIBUTING.md).
 Use the [pilot readiness checklist](docs/pilot-readiness.md) when reviewing
 whether an experiment is ready for real users.
+See the [student tool comparison](docs/student-tool-alternatives.md) and
+[notebook options](docs/notebook-options.md) for self-service starting points.
 
 ## Try the static publishing prototype
 
