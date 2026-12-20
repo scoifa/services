@@ -140,3 +140,36 @@ func TestCancelClosesHostedListener(t *testing.T) {
 		t.Fatal("listener is still open after shutdown")
 	}
 }
+
+func TestHostedSiteGetAndHeadConsistent(t *testing.T) {
+	root, sha, manifest := fixture(t)
+	var ready atomic.Bool
+	ready.Store(true)
+	serve := handler(filepath.Join(root, "site"), manifest, sha, &ready)
+
+	for _, target := range []string{"/", "/index.html", "/style.css"} {
+		t.Run(target, func(t *testing.T) {
+			getRec := httptest.NewRecorder()
+			serve.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, target, nil))
+
+			headRec := httptest.NewRecorder()
+			serve.ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, target, nil))
+
+			if getRec.Code != http.StatusOK || headRec.Code != http.StatusOK {
+				t.Fatalf("status mismatch for %s: GET=%d HEAD=%d, want 200", target, getRec.Code, headRec.Code)
+			}
+			if got, want := headRec.Header().Get("Content-Type"), getRec.Header().Get("Content-Type"); got != want || got == "" {
+				t.Errorf("Content-Type for %s: HEAD=%q GET=%q", target, got, want)
+			}
+			if got, want := headRec.Header().Get("Content-Length"), getRec.Header().Get("Content-Length"); got != want || got == "" {
+				t.Errorf("Content-Length for %s: HEAD=%q GET=%q", target, got, want)
+			}
+			if getRec.Body.Len() == 0 {
+				t.Errorf("GET body for %s was unexpectedly empty", target)
+			}
+			if headRec.Body.Len() != 0 {
+				t.Errorf("HEAD body for %s was non-empty (%d bytes)", target, headRec.Body.Len())
+			}
+		})
+	}
+}
