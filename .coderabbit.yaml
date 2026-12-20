@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  auto_review:
+    enabled: false
+    auto_incremental_review: false
+    drafts: false
+  auto_approvals:
+    enabled: false
+  high_level_summary: false
+  path_instructions:
+  - path: '**/*'
+    instructions: Check authorization, request and resource bounds, timeouts, concurrency, and
+      error handling in each Go module. Review OCI isolation and whether health endpoints keep
+      their contract. Report actionable findings with their consequences and relevant tests. Skip
+      stylistic preferences, broad rewrites and speculative abstractions.
