@@ -25,6 +25,8 @@ networking disabled.
 | Release | Publish a revision that does not exist | `publish requires a approved revision. Check "nonexistent-revision"` | Check the revision name and submit the revision if it has not been created. |
 | Export | Export inside the publishing state directory | `export to a new directory outside the publishing state` | Choose a new destination outside the publishing state directory. |
 
+**Note:** When a revision does not exist, the CLI currently returns a generic approval-status error instead of explicitly reporting that the revision was not found. Check the revision name before retrying, and submit it if it has not been created.
+
 With self-service Pages, an editor commits the update and verifies the
 deployment. The operator model adds a handoff from editor to operator and a
 return handoff with the published result. The operator reviews the preview,
