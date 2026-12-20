@@ -17,6 +17,14 @@ networking disabled.
 | Submit the edit as `v2`, approve and publish it | The served release shows the edited title. |
 | Roll back to `v1` and export it | The served release shows the original title and the export matches the source byte for byte. |
 
+## Troubleshooting
+
+| Workflow stage | Mistake | Observed message | Safe recovery |
+| --- | --- | --- | --- |
+| Release | Publish a pending revision | `publish requires a approved revision. Check "troubleshoot-test"` | Preview the revision, approve it, then publish it. |
+| Release | Publish a revision that does not exist | `publish requires a approved revision. Check "nonexistent-revision"` | Check the revision name and submit the revision if it has not been created. |
+| Export | Export inside the publishing state directory | `export to a new directory outside the publishing state` | Choose a new destination outside the publishing state directory. |
+
 With self-service Pages, an editor commits the update and verifies the
 deployment. The operator model adds a handoff from editor to operator and a
 return handoff with the published result. The operator reviews the preview,
