@@ -1,5 +1,3 @@
-const demoTime = Date.parse("2026-01-15T10:00:00Z");
-const lifetime = 30 * 60 * 1000;
 const fixtures = {
   mixed: [
     { name: "Sample project guide", state: "available", checkedAt: "2026-01-15T09:56:00Z" },
@@ -20,14 +18,6 @@ const descriptions = {
   stale: ["Stale check", "The last check expired. Current availability is unknown."],
   unknown: ["Unknown", "There is no usable observation for this service."],
 };
-
-function statusFor({ checkedAt, state }) {
-  const age = demoTime - Date.parse(checkedAt);
-  if (!Number.isFinite(age) || age < 0 || !["available", "unavailable"].includes(state)) {
-    return "unknown";
-  }
-  return age >= lifetime ? "stale" : state;
-}
 
 const scenario = document.getElementById("scenario");
 const checks = document.getElementById("checks");

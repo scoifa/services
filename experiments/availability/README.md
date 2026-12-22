@@ -32,6 +32,19 @@ Chromium verified keyboard operation, visible focus and layout at 320 and
 future timestamps were unknown. The stale and empty scenarios made no
 current-availability claim.
 
+## Check the expiry boundary
+
+Run this from the services checkout with Node.js 22 or newer. It uses the
+same fixed demo clock as the page and needs no server or package install.
+
+```sh
+node --test experiments/availability/status.test.cjs
+```
+
+Both successful and failed checks stay current until the last millisecond
+before 30 minutes. At 30 minutes they become stale. A missing, invalid or
+future observation stays unknown.
+
 ## Compare the two approaches
 
 The notice answers what happened to one named service and when the next
